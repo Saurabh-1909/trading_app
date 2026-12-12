@@ -15,6 +15,13 @@ def resolve_indian_symbol(query: str, exchange: str = "NSE") -> str:
     if not value:
         raise ValueError("Enter a share name or ticker symbol.")
     upper = value.upper()
+    indices = {
+        "NIFTY": "^NSEI", "NIFTY 50": "^NSEI", "NIFTY50": "^NSEI",
+        "BANK NIFTY": "^NSEBANK", "BANKNIFTY": "^NSEBANK", "NIFTY BANK": "^NSEBANK",
+        "SENSEX": "^BSESN",
+    }
+    if upper in indices:
+        return indices[upper]
     if upper.endswith((".NS", ".BO")):
         return upper
     suffix = ".NS" if exchange.upper() == "NSE" else ".BO"
@@ -43,8 +50,8 @@ class BrokerDataProvider(ABC):
 
 
 class YahooDataProvider(BrokerDataProvider):
-    def fetch_5m(self, symbol: str, period: str = "5d") -> pd.DataFrame:
-        frame = yf.Ticker(symbol).history(period=period, interval="5m", auto_adjust=False)
+    def fetch_history(self, symbol: str, period: str = "5d", interval: str = "5m") -> pd.DataFrame:
+        frame = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=False)
         if frame.empty:
             return frame
         frame = frame.rename(columns={c: c.lower() for c in frame.columns})
@@ -53,12 +60,18 @@ class YahooDataProvider(BrokerDataProvider):
         frame.index = frame.index.tz_convert(IST)
         return frame[["open", "high", "low", "close", "volume"]].dropna()
 
-    def fetch_with_hourly(self, symbol: str, period: str = "5d") -> tuple[pd.DataFrame, pd.DataFrame]:
-        bars = self.fetch_5m(symbol, period)
+    def fetch_5m(self, symbol: str, period: str = "5d") -> pd.DataFrame:
+        return self.fetch_history(symbol, period=period, interval="5m")
+
+    def fetch_with_hourly(self, symbol: str, period: str = "5d", interval: str = "5m") -> tuple[pd.DataFrame, pd.DataFrame]:
+        bars = self.fetch_history(symbol, period=period, interval=interval)
         if bars.empty:
             return bars, bars.copy()
-        hourly = bars.resample("1h", origin="start_day", offset="15min", label="right", closed="right").agg(
-            {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
-        ).dropna(subset=["close"])
+        if interval in ("1h", "1d"):
+            hourly = bars.copy() if interval == "1h" else bars.iloc[0:0].copy()
+        else:
+            hourly = bars.resample("1h", origin="start_day", offset="15min", label="right", closed="right").agg(
+                {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+            ).dropna(subset=["close"])
         hourly["ema_50"] = hourly["close"].ewm(span=50, adjust=False, min_periods=50).mean()
         return bars, hourly

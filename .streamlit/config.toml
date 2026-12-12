@@ -1,0 +1,6 @@
+[theme]
+base = "dark"
+primaryColor = "#2962ff"
+chartCategoricalColors = ["#2962ff", "#26a69a", "#ef5350", "#ffab00", "#ab47bc", "#26c6da", "#7cb342", "#ff7043"]
+paddingTop = "1rem"
+paddingBottom = "1rem"

@@ -1,6 +1,6 @@
 # India share setup finder and intraday engine
 
-Python 3.11+ Streamlit website and intraday backtester for Indian equities. The website accepts a ticker or company name, resolves NSE or BSE listings, and shows a rule-based direction, entry zone, target zone, stop level, and recent price chart using EMA, session VWAP, RSI, volume, and ATR. The separate CLI backtester also supports optional Amazon Bedrock verification.
+Python 3.11+ Streamlit charting workspace and intraday backtester for Indian markets. The website accepts a share, company name, or index; supports 5-minute, 15-minute, hourly, and daily candles; and displays EMA overlays, session VWAP, volume, RSI, ATR, custom support/resistance levels, and the existing rule-based direction, entry, target, and stop analysis. The chart is inspired by common TradingView workflows and is not TradingView's licensed charting library. The separate CLI backtester also supports optional Amazon Bedrock verification.
 
 ## Setup
 

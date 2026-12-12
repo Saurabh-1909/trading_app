@@ -9,24 +9,34 @@ import yfinance as yf
 
 from src.data_loader import IST, YahooDataProvider, resolve_indian_symbol
 from src.indicators import add_indicators
+from src.chart_view import STUDIES, build_chart_option, prepare_chart_data
 from src.signal_engine import Setup, analyze_setup
 
 
 st.set_page_config(page_title="India share setup finder", page_icon=":material/query_stats:", layout="wide")
 yf.set_tz_cache_location(str(Path(".yfinance_cache").resolve()))
+TIMEFRAMES = {"5m": ("30d", "5m"), "15m": ("60d", "15m"), "1h": ("2y", "1h"), "1D": ("5y", "1d")}
 
 
 @st.cache_data(ttl="5m", show_spinner=False)
-def load_analysis(query: str, exchange: str) -> tuple[str, pd.DataFrame, pd.DataFrame]:
+def load_analysis(query: str, exchange: str, timeframe: str) -> tuple[str, pd.DataFrame, pd.DataFrame]:
     symbol = resolve_indian_symbol(query, exchange)
     provider = YahooDataProvider()
-    candles, hourly = provider.fetch_with_hourly(symbol, period="30d")
+    period, interval = TIMEFRAMES[timeframe]
+    candles, hourly = provider.fetch_with_hourly(symbol, period=period, interval=interval)
     if candles.empty:
         raise ValueError(f"No recent candles found for {symbol}. Check the share name or ticker.")
     candles = add_indicators(candles)
-    # Yahoo's newest 5-minute row may still be forming. Use completed bars only.
+    if timeframe == "1D":
+        # A daily OHLCV bar cannot provide an intraday, session-anchored VWAP.
+        candles["vwap"] = float("nan")
+    # Yahoo's newest intraday row may still be forming. Use completed bars only.
     now = pd.Timestamp.now(tz=IST)
-    completed = candles.index <= now - timedelta(minutes=5)
+    if timeframe == "1D":
+        completed = candles.index.tz_convert(IST).date < now.date()
+    else:
+        bar_minutes = {"5m": 5, "15m": 15, "1h": 60}[timeframe]
+        completed = candles.index <= now - timedelta(minutes=bar_minutes)
     candles = candles.loc[completed]
     if candles.empty:
         raise ValueError("No completed 5-minute candle is available yet. Try again shortly.")
@@ -72,19 +82,29 @@ def show_setup(setup: Setup) -> None:
         st.markdown(f"- {reason}")
 
 
-st.title("India share setup finder", icon=":material/query_stats:")
-st.markdown("Enter an Indian share ticker or company name to see the latest 5-minute technical direction and estimated price zones.")
+st.title("India market analysis", icon=":material/query_stats:")
+st.markdown("A personal charting workspace for NSE and BSE shares, with technical levels and multi-timeframe candles.")
 
 with st.form("share_lookup", border=True):
-    col_symbol, col_exchange, col_submit = st.columns([3, 1, 1], vertical_alignment="bottom")
+    col_symbol, col_exchange, col_interval, col_submit = st.columns([3, 1, 1, 1], vertical_alignment="bottom")
     with col_symbol:
-        query = st.text_input("Share name or ticker", value="NHPC", placeholder="Example: NHPC, RELIANCE, or Tata Motors")
+        query = st.text_input("Share, index, or ticker", value="NIFTY", placeholder="Example: NIFTY, RELIANCE, or Tata Motors")
     with col_exchange:
         exchange = st.selectbox("Exchange", ["NSE", "BSE"])
+    with col_interval:
+        timeframe = st.selectbox("Timeframe", list(TIMEFRAMES), index=0)
     with col_submit:
-        submitted = st.form_submit_button("Find setup", type="primary", icon=":material/search:", width="stretch")
+        submitted = st.form_submit_button("Load chart", type="primary", icon=":material/search:", width="stretch")
+    overlay_options = [study for study in STUDIES if not (timeframe == "1D" and study == "Session VWAP")]
+    default_overlays = [study for study in ["EMA 20", "EMA 50", "EMA 200", "Session VWAP"] if study in overlay_options]
+    overlays = st.multiselect("Chart overlays", overlay_options, default=default_overlays)
+    level_col1, level_col2 = st.columns(2)
+    with level_col1:
+        manual_support = st.number_input("Your support level (optional)", min_value=0.0, value=0.0, step=1.0)
+    with level_col2:
+        manual_resistance = st.number_input("Your resistance level (optional)", min_value=0.0, value=0.0, step=1.0)
 
-st.caption("Uses delayed Yahoo Finance candles. NSE is the default listing; choose BSE when needed.")
+st.caption("Data source: Yahoo Finance · NSE/BSE data can be delayed. NIFTY index symbols are supported.")
 
 if submitted:
     if not query.strip():
@@ -92,7 +112,7 @@ if submitted:
     else:
         try:
             with st.spinner("Loading recent candles and calculating indicators…"):
-                symbol, candles, hourly = load_analysis(query.strip(), exchange)
+                symbol, candles, hourly = load_analysis(query.strip(), exchange, timeframe)
                 setup = analyze_setup(candles, hourly)
         except Exception as exc:
             st.error(str(exc), title="Could not analyze this share")
@@ -100,31 +120,50 @@ if submitted:
             st.caption(f"Resolved listing: **{symbol}** · latest completed candle: {setup.candle_time.strftime('%d %b %Y, %H:%M IST')}")
             show_setup(setup)
 
-            chart = candles.tail(90).reset_index()
-            chart = chart.rename(columns={chart.columns[0]: "Time"})
-            chart["Time"] = pd.to_datetime(chart["Time"], utc=True)
-            chart_data = chart[["Time", "close", "ema_20", "ema_50", "vwap"]].rename(
-                columns={"close": "Close", "ema_20": "EMA 20", "ema_50": "EMA 50", "vwap": "Session VWAP"}
-            )
-            series = [
-                {"type": "line", "name": name, "encode": {"x": "Time", "y": name}, "showSymbol": False,
-                 "lineStyle": {"width": 2 if name == "Close" else 1}}
-                for name in ("Close", "EMA 20", "EMA 50", "Session VWAP")
-            ]
-            st.subheader("Recent price action")
+            st.subheader(f"{symbol} · {timeframe}")
+            chart_data, has_volume = prepare_chart_data(candles, overlays)
+            price_lines = []
+            if setup.direction == "NEUTRAL":
+                price_lines.extend([
+                    {"name": "Watch buy zone", "yAxis": setup.entry_low, "lineStyle": {"color": "#26a69a", "type": "dashed"}},
+                    {"name": "Watch sell zone", "yAxis": setup.target_high, "lineStyle": {"color": "#ef5350", "type": "dashed"}},
+                ])
+            else:
+                price_lines.extend([
+                    {"name": "Entry zone low", "yAxis": setup.entry_low, "lineStyle": {"color": "#26a69a", "type": "dashed"}},
+                    {"name": "Entry zone high", "yAxis": setup.entry_high, "lineStyle": {"color": "#26a69a", "type": "dashed"}},
+                    {"name": "Target", "yAxis": (setup.target_low + setup.target_high) / 2, "lineStyle": {"color": "#5470c6", "type": "dashed"}},
+                    {"name": "Stop", "yAxis": setup.stop_loss, "lineStyle": {"color": "#ef5350", "type": "dashed"}},
+                ])
+            if manual_support > 0:
+                price_lines.append({"name": "My support", "yAxis": manual_support, "lineStyle": {"color": "#fac858", "type": "dotted"}})
+            if manual_resistance > 0:
+                price_lines.append({"name": "My resistance", "yAxis": manual_resistance, "lineStyle": {"color": "#fac858", "type": "dotted"}})
             st.echarts_chart(
-                {
-                    "dataset": {"source": chart_data},
-                    "legend": {"type": "scroll"},
-                    "tooltip": {"trigger": "axis", "valueFormatter": "₹%.2f"},
-                    "xAxis": {"type": "time"},
-                    "yAxis": {"type": "value", "scale": True},
-                    "dataZoom": [{"type": "inside"}, {"type": "slider"}],
-                    "series": series,
-                },
-                height=420,
-                alt=f"Recent {symbol} price with EMA 20, EMA 50, and session VWAP",
+                build_chart_option(chart_data, overlays, has_volume, price_lines),
+                height=640,
+                alt=f"{symbol} {timeframe} candles with selected moving averages, volume, and RSI 14",
             )
+            if not has_volume:
+                st.caption("Volume is not supplied for this index, so the volume pane is empty and the setup score excludes volume confirmation.")
+
+            last = candles.iloc[-1]
+            snapshot = {
+                "RSI 14": float(last.rsi) if pd.notna(last.rsi) else None,
+                "ATR 14": float(last.atr) if pd.notna(last.atr) else None,
+                "Relative volume": float(last.rel_volume) if pd.notna(last.rel_volume) else None,
+                "EMA 20": float(last.ema_20) if pd.notna(last.ema_20) else None,
+                "EMA 50": float(last.ema_50) if pd.notna(last.ema_50) else None,
+                "EMA 100": float(last.ema_100) if pd.notna(last.ema_100) else None,
+                "EMA 200": float(last.ema_200) if pd.notna(last.ema_200) else None,
+                "Session VWAP": float(last.vwap) if pd.notna(last.vwap) else None,
+            }
+            st.subheader("Indicator readings")
+            st.dataframe(pd.DataFrame([snapshot]), hide_index=True, alt=f"Latest indicator readings for {symbol}")
             st.caption("Entry and target zones are rule-based estimates from ATR and a 1:2 risk/reward plan. They are not live quotes or guaranteed outcomes.")
+            with st.container(border=True):
+                st.subheader("My chart notes")
+                st.text_area("Notes for this symbol", key=f"notes_{symbol}", placeholder="Record your own levels, setup reasoning, or questions…")
+                st.caption("Notes are kept in this browser session and are not shared or saved to a trading account.")
 else:
-    st.info("Enter a ticker or company name above, select NSE or BSE, and choose **Find setup**.", icon=":material/insights:")
+    st.info("Enter a share, index, or company name, choose an exchange and timeframe, then select **Load chart**.", icon=":material/insights:")
