@@ -6,10 +6,14 @@ import pandas as pd
 STUDIES = ["EMA 20", "EMA 50", "EMA 100", "EMA 200", "Session VWAP"]
 
 
-def prepare_chart_data(frame: pd.DataFrame, selected_studies: list[str]) -> tuple[pd.DataFrame, bool]:
+def prepare_chart_data(frame: pd.DataFrame, selected_studies: list[str], timeframe: str = "5m") -> tuple[pd.DataFrame, bool]:
     data = frame.tail(240).reset_index()
     data = data.rename(columns={data.columns[0]: "Time"})
-    data["Time"] = pd.to_datetime(data["Time"], utc=True)
+    timestamps = pd.DatetimeIndex(data["Time"])
+    if timestamps.tz is not None:
+        timestamps = timestamps.tz_convert("Asia/Kolkata")
+    time_format = "%d %b %Y" if timeframe == "1D" else "%d %b %H:%M"
+    data["Time"] = timestamps.strftime(time_format)
     data["Open"] = data["open"]
     data["High"] = data["high"]
     data["Low"] = data["low"]
@@ -81,9 +85,9 @@ def build_chart_option(data: pd.DataFrame, overlays: list[str], has_volume: bool
             {"left": 58, "right": 18, "top": 508, "height": 86},
         ],
         "xAxis": [
-            {"type": "time", "gridIndex": 0, "axisLabel": {"show": False}, "axisTick": {"show": False}, "boundaryGap": False},
-            {"type": "time", "gridIndex": 1, "axisLabel": {"show": False}, "axisTick": {"show": False}, "boundaryGap": False},
-            {"type": "time", "gridIndex": 2, "axisLabel": {"hideOverlap": True}, "boundaryGap": False},
+            {"type": "category", "gridIndex": 0, "axisLabel": {"show": False}, "axisTick": {"show": False}, "boundaryGap": False},
+            {"type": "category", "gridIndex": 1, "axisLabel": {"show": False}, "axisTick": {"show": False}, "boundaryGap": False},
+            {"type": "category", "gridIndex": 2, "axisLabel": {"hideOverlap": True}, "boundaryGap": False},
         ],
         "yAxis": [
             {"type": "value", "gridIndex": 0, "scale": True, "splitNumber": 6, "axisLabel": {"formatter": "₹{value}"}},

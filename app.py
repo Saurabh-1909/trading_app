@@ -35,8 +35,13 @@ def load_analysis(query: str, exchange: str, timeframe: str) -> tuple[str, pd.Da
     if timeframe == "1D":
         completed = candles.index.tz_convert(IST).date < now.date()
     else:
+        local_index = candles.index.tz_convert(IST)
+        # Keep regular NSE cash-session bars only. The chart uses a category axis,
+        # so the overnight closure is compressed instead of shown as empty time.
+        market_open = (local_index.hour > 9) | ((local_index.hour == 9) & (local_index.minute >= 15))
+        market_close = (local_index.hour < 15) | ((local_index.hour == 15) & (local_index.minute < 30))
         bar_minutes = {"5m": 5, "15m": 15, "1h": 60}[timeframe]
-        completed = candles.index <= now - timedelta(minutes=bar_minutes)
+        completed = (candles.index <= now - timedelta(minutes=bar_minutes)) & market_open & market_close
     candles = candles.loc[completed]
     if candles.empty:
         raise ValueError("No completed 5-minute candle is available yet. Try again shortly.")
@@ -121,7 +126,7 @@ if submitted:
             show_setup(setup)
 
             st.subheader(f"{symbol} · {timeframe}")
-            chart_data, has_volume = prepare_chart_data(candles, overlays)
+            chart_data, has_volume = prepare_chart_data(candles, overlays, timeframe)
             price_lines = []
             if setup.direction == "NEUTRAL":
                 price_lines.extend([
