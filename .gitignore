@@ -1,0 +1,8 @@
+.venv/
+.venv*/
+.bedrock_cache/
+.yfinance_cache/
+__pycache__/
+.pytest_cache/
+.streamlit/secrets.toml
+*.py[cod]

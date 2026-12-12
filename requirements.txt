@@ -1,0 +1,10 @@
+boto3
+pydantic>=2.0
+pandas
+numpy
+pyyaml
+yfinance
+tabulate
+python-dotenv
+pytest
+streamlit>=1.68,<2.0

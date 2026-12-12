@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+
+import pandas as pd
+
+
+@dataclass
+class Setup:
+    direction: str
+    confidence_score: int
+    entry_low: float | None
+    entry_high: float | None
+    target_low: float | None
+    target_high: float | None
+    stop_loss: float | None
+    latest_price: float
+    candle_time: pd.Timestamp
+    reasons: list[str]
+
+
+def analyze_setup(frame: pd.DataFrame, hourly: pd.DataFrame | None = None, rr_ratio: float = 2.0) -> Setup:
+    """Create a rule-based intraday setup from the latest fully formed candle."""
+    if frame.empty:
+        raise ValueError("No 5-minute price data was returned.")
+    row = frame.iloc[-1]
+    required = ["close", "low", "high", "atr", "vwap", "ema_20", "ema_50", "rsi", "rel_volume"]
+    missing = [field for field in required if field not in frame.columns or pd.isna(row.get(field))]
+    if missing:
+        raise ValueError("Not enough recent candles to calculate indicators: " + ", ".join(missing))
+
+    price = float(row.close)
+    atr = float(row.atr)
+    if not all(math.isfinite(v) for v in (price, atr)) or price <= 0 or atr <= 0:
+        raise ValueError("The latest candle does not have a valid price and ATR.")
+
+    bull = bear = 0
+    bullish_reasons: list[str] = []
+    bearish_reasons: list[str] = []
+    if row.close > row.vwap:
+        bull += 20
+        bullish_reasons.append("Price is above session VWAP")
+    elif row.close < row.vwap:
+        bear += 20
+        bearish_reasons.append("Price is below session VWAP")
+    if row.ema_20 > row.ema_50:
+        bull += 20
+        bullish_reasons.append("EMA 20 is above EMA 50")
+    elif row.ema_20 < row.ema_50:
+        bear += 20
+        bearish_reasons.append("EMA 20 is below EMA 50")
+    if row.close > row.ema_20:
+        bull += 10
+        bullish_reasons.append("Price is above EMA 20")
+    elif row.close < row.ema_20:
+        bear += 10
+        bearish_reasons.append("Price is below EMA 20")
+
+    rsi = float(row.rsi)
+    if 52 <= rsi <= 70:
+        bull += 15
+        bullish_reasons.append(f"RSI supports upward momentum ({rsi:.0f})")
+    elif rsi > 70:
+        bull += 5
+        bullish_reasons.append(f"RSI is elevated ({rsi:.0f})")
+    elif 30 <= rsi <= 48:
+        bear += 15
+        bearish_reasons.append(f"RSI supports downward momentum ({rsi:.0f})")
+    elif rsi < 30:
+        bear += 5
+        bearish_reasons.append(f"RSI is low ({rsi:.0f})")
+
+    rel_volume = float(row.rel_volume) if pd.notna(row.rel_volume) else 0.0
+    if rel_volume >= 1.4:
+        if row.close >= row.open:
+            bull += 15
+            bullish_reasons.append("Volume is elevated on an up candle")
+        elif row.close < row.open:
+            bear += 15
+            bearish_reasons.append("Volume is elevated on a down candle")
+    elif rel_volume >= 1.0:
+        bull += 5 if row.close >= row.open else 0
+        bear += 5 if row.close < row.open else 0
+
+    if hourly is not None and not hourly.empty and "ema_50" in hourly:
+        prior = hourly.loc[hourly.index <= row.name]
+        if not prior.empty:
+            hourly_row = prior.iloc[-1]
+            if pd.notna(hourly_row.ema_50):
+                if hourly_row.close > hourly_row.ema_50:
+                    bull += 20
+                    bullish_reasons.append("Hourly trend is above its 50 EMA")
+                elif hourly_row.close < hourly_row.ema_50:
+                    bear += 20
+                    bearish_reasons.append("Hourly trend is below its 50 EMA")
+
+    if bull >= 60 and bull - bear >= 15:
+        direction, score, reasons = "BULLISH", bull, bullish_reasons
+        entry_low, entry_high = price - 0.15 * atr, price + 0.15 * atr
+        stop = float(row.low) - 0.2 * atr
+        risk = price - stop
+        target = price + rr_ratio * risk
+    elif bear >= 60 and bear - bull >= 15:
+        direction, score, reasons = "BEARISH", bear, bearish_reasons
+        entry_low, entry_high = price - 0.15 * atr, price + 0.15 * atr
+        stop = float(row.high) + 0.2 * atr
+        risk = stop - price
+        target = price - rr_ratio * risk
+    else:
+        direction, score, reasons = "NEUTRAL", max(bull, bear), ["Indicators do not show a clear directional setup"]
+        # Give the user useful conditional levels without presenting a neutral
+        # market as an actionable long or short trade.
+        recent = frame.tail(12)
+        support = float(recent.low.min())
+        resistance = float(recent.high.max())
+        entry_low = max(0.01, support - 0.1 * atr)
+        entry_high = support + 0.1 * atr
+        target = resistance
+        stop = None
+
+    if direction != "NEUTRAL" and (not math.isfinite(risk) or risk <= 0 or target <= 0):
+        direction, reasons = "NEUTRAL", ["The latest candle does not support a safe risk level"]
+        entry_low = entry_high = target = stop = None
+    return Setup(
+        direction=direction,
+        confidence_score=int(score),
+        entry_low=entry_low,
+        entry_high=entry_high,
+        target_low=None if target is None else target - 0.1 * atr,
+        target_high=None if target is None else target + 0.1 * atr,
+        stop_loss=stop,
+        latest_price=price,
+        candle_time=pd.Timestamp(row.name),
+        reasons=reasons,
+    )
