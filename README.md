@@ -18,6 +18,8 @@ The Kite path needs a Kite Connect app and a valid access token. Tokens expire d
 
 If Kite rejects the session, create a new access token for the same API key and trading day, replace `access_token`, then fully restart Streamlit. A second login/session generated for that API key can invalidate a previously issued token. The app now distinguishes a rejected token, a missing API permission, and a network connection failure.
 
+To generate and verify a token locally, run `python tools/generate_kite_token.py`. Sign in at the printed Kite URL, enter the fresh `request_token` from the redirect and the API secret for the same API key when prompted. The secret input is hidden and is not saved. Copy the verified access token into `.streamlit/secrets.toml`, then restart Streamlit.
+
 Kite's live and historical market data may require a paid Kite Connect subscription. If credentials are missing or expired, the app reports the issue. Yahoo Finance is available as an explicitly labeled research-only source; do not treat it as live.
 
 ## Run
