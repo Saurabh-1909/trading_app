@@ -9,3 +9,4 @@ python-dotenv
 pytest
 streamlit>=1.68,<2.0
 kiteconnect>=5.2.2,<6
+requests>=2.31,<3

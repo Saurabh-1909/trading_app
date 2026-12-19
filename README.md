@@ -16,6 +16,8 @@ python -m pip install -r requirements.txt
 
 The Kite path needs a Kite Connect app and a valid access token. Tokens expire daily. Copy `.streamlit/secrets.example.toml` to `.streamlit/secrets.toml` and set your API key and the current access token there. That file is ignored by Git. Never commit your API secret or access token. The access token must be refreshed through Zerodha's login flow each day; this app does not store the API secret or automate login.
 
+If Kite rejects the session, create a new access token for the same API key and trading day, replace `access_token`, then fully restart Streamlit. A second login/session generated for that API key can invalidate a previously issued token. The app now distinguishes a rejected token, a missing API permission, and a network connection failure.
+
 Kite's live and historical market data may require a paid Kite Connect subscription. If credentials are missing or expired, the app reports the issue. Yahoo Finance is available as an explicitly labeled research-only source; do not treat it as live.
 
 ## Run

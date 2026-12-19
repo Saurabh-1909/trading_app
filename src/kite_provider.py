@@ -11,7 +11,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import requests
 from kiteconnect import KiteConnect
+from kiteconnect.exceptions import PermissionException, TokenException
 
 IST = ZoneInfo("Asia/Kolkata")
 INTERVALS = {"5m": "5minute", "15m": "15minute", "1h": "60minute", "1D": "day"}
@@ -42,9 +44,21 @@ class KiteMarketDataProvider:
     def check_session(self) -> dict:
         try:
             return self.client.profile()
+        except TokenException as exc:
+            raise KiteConfigurationError(
+                "Kite rejected this API key/access token pair. Generate a fresh access token today and confirm it belongs to this API key."
+            ) from exc
+        except PermissionException as exc:
+            raise KiteConfigurationError(
+                "This Kite app does not have permission for this API. Check that the app and market-data subscription are active."
+            ) from exc
+        except (requests.exceptions.RequestException, TimeoutError, ConnectionError) as exc:
+            raise KiteConfigurationError(
+                "Could not connect to api.kite.trade. Check internet access, VPN, proxy, or firewall, then retry."
+            ) from exc
         except Exception as exc:
             raise KiteConfigurationError(
-                "Kite Connect authentication failed. Refresh today's access token and try again."
+                f"Kite profile check failed ({type(exc).__name__}). Check the Kite API status and retry."
             ) from exc
 
     def instruments(self, exchange: str | None = None) -> pd.DataFrame:
