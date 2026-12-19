@@ -1,28 +1,29 @@
-# India share setup finder and intraday engine
+# India Trading Desk
 
-Python 3.11+ Streamlit charting workspace and intraday backtester for Indian markets. The website accepts a share, company name, or index; supports 5-minute, 15-minute, hourly, and daily candles; and displays EMA overlays, session VWAP, volume, RSI, ATR, custom support/resistance levels, and the existing rule-based direction, entry, target, and stop analysis. Intraday charts filter to NSE regular-session bars and compress the overnight closure. The chart is inspired by common TradingView workflows and is not TradingView's licensed charting library. The separate CLI backtester also supports optional Amazon Bedrock verification.
+Read-only Streamlit workspace for chart review and rule-based setup planning across NSE/BSE shares, index cash charts, and NSE index derivatives. It supports selectable confluence, opening-range breakout, VWAP reclaim, and trend-continuation playbooks. Plans use a user-entered equity amount, a 1% per-plan risk cap, whole-lot sizing, and manual order placement by the user in Kite.
 
-## Setup
+The app does not submit orders. Its points are rule-based confluence, not a probability or evidence of a profitable strategy. Stops, targets, and size guides omit fees, taxes, slippage, gaps, liquidity, and option payoff complexities. Review the chosen contract and plan before acting.
 
-```bash
+## Install
+
+```powershell
 py -3.11 -m venv .venv311
-# PowerShell: .\.venv311\Scripts\Activate.ps1
-# Activate the environment, then:
+.\.venv311\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
 
-For AI analysis, configure AWS credentials and Bedrock model access through the normal boto3 credential chain. Edit `config.yaml` for trading windows, risk, indicators, and model settings. AI verdicts are cached under `.bedrock_cache/`.
+## Zerodha Kite data
 
-## Commands
+The Kite path needs a Kite Connect app and a valid access token. Tokens expire daily. Copy `.streamlit/secrets.example.toml` to `.streamlit/secrets.toml` and set your API key and the current access token there. That file is ignored by Git. Never commit your API secret or access token. The access token must be refreshed through Zerodha's login flow each day; this app does not store the API secret or automate login.
 
-```bash
+Kite's live and historical market data may require a paid Kite Connect subscription. If credentials are missing or expired, the app reports the issue. Yahoo Finance is available as an explicitly labeled research-only source; do not treat it as live.
+
+## Run
+
+```powershell
 streamlit run app.py
-python -m src.main backtest --symbol NHPC.NS --days 30 --quant-only
-python -m src.main backtest --symbol NHPC.NS --days 30 --use-ai
-python -m src.main live --symbol NHPC.NS
-python -m pytest -q
 ```
 
-Yahoo Finance supplies 5-minute data. `BrokerDataProvider` defines the adapter interface for a broker such as Zerodha Kite or Dhan. The live command polls the feed and evaluates the latest completed candle; Yahoo data may be delayed and is not an order execution connection.
+Choose Kite, instrument type, symbol, timeframe, and playbook. For index derivatives, choose Futures, Call, or Put, then select the exact current contract from Kite's instrument master. The equity amount used for sizing defaults to ₹100,000 and is editable in the sidebar; sizing is rounded down to full lots with a 1% risk cap. Index cash is chart-only.
 
-The website's setup zones are technical estimates based on recent candles and a 1:2 risk/reward calculation. They are not live quotes, guaranteed forecasts, or investment advice. Yahoo market data can be delayed or unavailable for some listings.
+The app uses completed regular-session candles and omits the overnight closure from intraday charts. The Kite adapter is in `src/kite_provider.py`. The separate CLI/backtester is a research utility and should not be used to infer a live strategy edge without realistic costs and out-of-sample evaluation.

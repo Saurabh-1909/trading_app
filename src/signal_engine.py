@@ -9,7 +9,7 @@ import pandas as pd
 @dataclass
 class Setup:
     direction: str
-    confidence_score: int
+    confluence_score: int
     entry_low: float | None
     entry_high: float | None
     target_low: float | None
@@ -20,7 +20,8 @@ class Setup:
     reasons: list[str]
 
 
-def analyze_setup(frame: pd.DataFrame, hourly: pd.DataFrame | None = None, rr_ratio: float = 2.0) -> Setup:
+def analyze_setup(frame: pd.DataFrame, hourly: pd.DataFrame | None = None, rr_ratio: float = 2.0,
+                  strategy: str = "Confluence") -> Setup:
     """Create a rule-based intraday setup from the latest fully formed candle."""
     if frame.empty:
         raise ValueError("No 5-minute price data was returned.")
@@ -131,9 +132,37 @@ def analyze_setup(frame: pd.DataFrame, hourly: pd.DataFrame | None = None, rr_ra
     if direction != "NEUTRAL" and (not math.isfinite(risk) or risk <= 0 or target <= 0):
         direction, reasons = "NEUTRAL", ["The latest candle does not support a safe risk level"]
         entry_low = entry_high = target = stop = None
+
+    # A setup is only shown when its selected playbook has a concrete trigger.
+    if direction != "NEUTRAL" and strategy != "Confluence":
+        local = frame.index.tz_convert("Asia/Kolkata") if frame.index.tz is not None else frame.index
+        today_mask = pd.Index(local.date) == local[-1].date()
+        today = frame.loc[today_mask]
+        triggered = False
+        if strategy == "Opening-range breakout" and len(today) >= 4:
+            opening_minutes = local.hour * 60 + local.minute
+            opening = today.loc[(opening_minutes >= 555) & (opening_minutes < 570)]
+            if len(opening) >= 2:
+                opening_high, opening_low = float(opening.high.max()), float(opening.low.min())
+                triggered = (price > opening_high if direction == "BULLISH" else price < opening_low)
+        elif strategy == "VWAP pullback / reclaim" and "vwap" in frame:
+            previous = frame.iloc[-2] if len(frame) > 1 else row
+            triggered = bool(
+                (direction == "BULLISH" and price > row.vwap and previous.close <= previous.vwap)
+                or (direction == "BEARISH" and price < row.vwap and previous.close >= previous.vwap)
+            )
+        elif strategy == "Trend continuation":
+            triggered = bool(
+                (direction == "BULLISH" and row.close > row.ema_20 > row.ema_50)
+                or (direction == "BEARISH" and row.close < row.ema_20 < row.ema_50)
+            )
+        if not triggered:
+            direction = "NEUTRAL"
+            reasons = [f"No {strategy.lower()} trigger on the latest completed candle; wait."]
+            entry_low = entry_high = target = stop = None
     return Setup(
         direction=direction,
-        confidence_score=int(score),
+        confluence_score=int(score),
         entry_low=entry_low,
         entry_high=entry_high,
         target_low=None if target is None else target - 0.1 * atr,
